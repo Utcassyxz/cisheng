@@ -8,7 +8,7 @@
 
 - **原始创意、产品需求与项目发起人（Project Founder / Original Concept）：Yangxuezhe Sun**
 - 第一公开版本：2026-12-27
-- 版本：3.0.0（前端已更新；后端接入状态由 `config.js` 决定）
+- 版本：3.0.0（前端及 Workers/D1 后端）
 - 界面及程序实现、词库扩充与整理使用 ChatGPT 辅助完成。
 
 ## 主要功能
@@ -23,7 +23,7 @@
 
 ## 使用方法
 
-打开网站即可检索。词库主体采用原生 HTML、CSS 和 JavaScript，不需要构建过程或第三方运行库。将根目录部署至静态网站服务即可使用。`backend/worker.mjs` 与 `backend/schema.sql` 为 Cloudflare Workers + D1 后端；部署后将 Worker 地址填入 `config.js`。地址为空时，在线投稿与统计未启用，静态检索不受影响。管理员凭证须保存为 Worker Secret，绝不可写入公开源码。
+打开网站即可检索。词库主体采用原生 HTML、CSS 和 JavaScript，不需要构建过程或第三方运行库。将根目录部署至静态网站服务即可使用。`backend/worker.mjs` 与 `backend/schema.sql` 为 Cloudflare Workers + D1 后端；公开 Worker 地址定义于 `index.html` 中的 `CISHENG_API`（内联配置可避免静态文件缓存不同步）。地址为空时，在线投稿与统计未启用，静态检索不受影响。管理员凭证须保存为 Worker Secret，绝不可写入公开源码。
 
 ## 内容说明
 
