@@ -1,2 +1,2 @@
-// Set this to the deployed Cloudflare Worker origin only after /health is verified.
-const CISHENG_API = "";
+// Verified live Cloudflare Worker; no credentials are present in this public file.
+const CISHENG_API = "https://cisheng.sunyangxuezhe.workers.dev";
