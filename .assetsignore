@@ -1,9 +1,0 @@
-.git/
-.github/
-backend/
-wrangler.jsonc
-.assetsignore
-README.md
-COPYRIGHT.md
-CITATION.cff
-node_modules/
