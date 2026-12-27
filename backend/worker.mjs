@@ -1,4 +1,5 @@
 const ORIGIN = "https://utcassyxz.github.io";
+const ALLOWED_ORIGINS = new Set([ORIGIN,"https://cisheng.sunyangxuezhe.workers.dev"]);
 const CATEGORIES = new Set(["地理","诗人","时代","自然","抽象","时序","物件","人物","哲人","典籍","文化","辞采"]);
 const header = {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const cors = {"Access-Control-Allow-Origin":ORIGIN,"Vary":"Origin","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type"};
@@ -123,10 +124,10 @@ export default {async fetch(req,env,ctx){
       return json({error:"不存在"},404);
     }
     if(path==="/health"&&method==="GET"){await env.DB.prepare("SELECT 1 FROM submissions LIMIT 1").all();return json({ok:true})}
-    if(!path.startsWith("/api/"))return json({error:"不存在"},404);
-    if(method==="OPTIONS"){if(req.headers.get("Origin")!==ORIGIN)return json({error:"来源不允许"},403);return new Response(null,{status:204,headers:cors})}
+    if(!path.startsWith("/api/"))return env.ASSETS?env.ASSETS.fetch(req):json({error:"不存在"},404);
+    if(method==="OPTIONS"){if(!ALLOWED_ORIGINS.has(req.headers.get("Origin")))return json({error:"来源不允许"},403);return new Response(null,{status:204,headers:cors})}
     if(path==="/api/approved"&&method==="GET")return await approved(req,env,ctx);
-    if(req.headers.get("Origin")!==ORIGIN)return json({error:"来源不允许"},403,cors);
+    if(!ALLOWED_ORIGINS.has(req.headers.get("Origin")))return json({error:"来源不允许"},403,cors);
     if(path==="/api/submit"&&method==="POST")return await submit(req,env);
     if(path==="/api/visit"&&method==="POST")return await visit(req,env);
     return json({error:"不存在"},404,cors);
