@@ -5,17 +5,60 @@ const split = v => String(v || "").split(/[\s,，、;；\n]+/).map(x=>x.trim()).
 const uniq = arr => [...new Set(arr)];
 const norm = s => String(s||"").trim().toLowerCase().replace(/[\s・·。！？?!]/g,"");
 const categories=["地理","诗人","时代","自然","抽象","时序","物件","人物","哲人","典籍","文化","辞采"];
-const names=["地理与场景","物象与名词","文史与典故","气质与神韵"];
-let custom = parse("custom",[]);
+const names=["地理与场景","物象与名词","文史与典故","气质与神韵","列锦与意象组合","象征与联想跳跃"];
+const API = typeof CISHENG_API === "string" ? CISHENG_API.replace(/\/$/,"") : "";
+const custom = parse("custom",[]); // legacy private entries; never uploaded or counted as public
+let publicEntries=[],cachedEntries=[],wordIndex=new Map(),totalWords=0;
 let favorites = parse("favorites",[]);
 let history = parse("history",[]);
 let notes = parse("notes",[]);
 let draft = parse("draft","");
 let mode="search", category="", currentQuery="东北", currentEntry=null, currentGroups=[], catalogPage=0;
 let debounce,toastTimer;
-function entries(){
- const built=LEXICON.map(x=>({name:x[0],category:x[1],aliases:x[2].split("|"),groups:x.slice(3).map(split),custom:false}));
- return [...custom.map(c=>({...c,custom:true})),...built.filter(e=>!custom.some(c=>norm(c.name)===norm(e.name)))];
+function rebuildEntries(){
+ const map=new Map();
+ const add=e=>{
+   if(!e.name||!categories.includes(e.category))return;
+   const key=norm(e.name),old=map.get(key);
+   const groups=Array.from({length:6},(_,i)=>uniq((e.groups[i]||[]).filter(Boolean)));
+   if(old){old.aliases=uniq([...old.aliases,...e.aliases]);old.groups=old.groups.map((g,i)=>uniq([...g,...groups[i]]));return}
+   map.set(key,{name:e.name,category:e.category,aliases:uniq(e.aliases.filter(Boolean)),groups});
+ };
+ LEXICON.forEach(x=>add({name:x[0],category:x[1],aliases:x[2].split("|"),groups:x.slice(3).map(split)}));
+ if(typeof DEEP_ROWS==="string")for(const row of DEEP_ROWS.trim().split("\n")) {
+   const x=row.split("|");if(x.length!==9)continue;
+   add({name:x[0],category:x[1],aliases:split(x[2]),groups:x.slice(3).map(split)});
+ }
+ publicEntries.forEach(add);
+ cachedEntries=[...map.values()];wordIndex=new Map();
+ for(const e of cachedEntries){
+   e.nameKey=norm(e.name);e.aliasKeys=e.aliases.map(norm);
+   e.termKeys=uniq(e.groups.flat().map(norm));e.termSet=new Set(e.termKeys);
+   for(const w of new Set([e.nameKey,...e.aliasKeys,...e.termKeys])){
+     if(!wordIndex.has(w))wordIndex.set(w,[]);
+     wordIndex.get(w).push(e);
+   }
+ }
+ totalWords=uniq(cachedEntries.flatMap(e=>e.groups.flat())).length;
+}
+const entries=()=>cachedEntries;
+function recommendHome(){
+ const previous=parse("lastRecommendations",[]),last=new Set(Array.isArray(previous)?previous:[]);
+ const fresh=entries().filter(e=>!last.has(e.name));
+ const deep=fresh.filter(e=>e.groups[4].length&&e.groups[5].length);
+ const chosen=[],used=new Set();
+ for(const b of document.querySelectorAll("[data-query]")){
+   const available=deep.filter(e=>!chosen.includes(e));
+   let pool=available.filter(e=>!used.has(e.category));
+   if(!pool.length)pool=available;
+   if(!pool.length)pool=fresh.filter(e=>!chosen.includes(e));
+   if(!pool.length)pool=entries().filter(e=>!chosen.includes(e));
+   if(!pool.length)break;
+   const e=pool[Math.floor(Math.random()*pool.length)];
+   chosen.push(e);used.add(e.category);b.dataset.query=e.name;b.textContent=e.name;
+ }
+ put("lastRecommendations",chosen.map(e=>e.name));
+ return chosen[0]?.name||"东北";
 }
 function flatten(entry){return [entry.name,...entry.aliases,...entry.groups.flat()]}
 function known(e,q){return norm(e.name)===q||e.aliases.some(x=>norm(x)===q)}
@@ -23,12 +66,12 @@ function matchEntries(query){
  const q=norm(query), all=entries();
  if(!q)return [];
  const score=(e)=>{
-   if(norm(e.name)===q) return 1000;
-   if(e.aliases.some(a=>norm(a)===q))return 900;
-   if(e.groups.flat().some(x=>norm(x)===q))return 500;
-   if(norm(e.name).includes(q)||e.aliases.some(x=>norm(x).includes(q)))return 350;
-   if(q.length>1&&[e.name,...e.aliases].some(x=>norm(x).length>1&&q.includes(norm(x))))return 325;
-   let exactish=e.groups.flat().filter(x=>norm(x).includes(q)||(q.length>1&&norm(x).length>1&&q.includes(norm(x)))).length;
+   if(e.nameKey===q) return 1000;
+   if(e.aliasKeys.includes(q))return 900;
+   if(e.termSet.has(q))return 500;
+   if(e.nameKey.includes(q)||e.aliasKeys.some(x=>x.includes(q)))return 350;
+   if(q.length>1&&[e.nameKey,...e.aliasKeys].some(x=>x.length>1&&q.includes(x)))return 325;
+   let exactish=e.termKeys.filter(x=>x.includes(q)||(q.length>1&&x.length>1&&q.includes(x))).length;
    return exactish?100+Math.min(exactish*10,60):0;
  };
  return all.map(e=>({e,s:score(e)})).filter(x=>x.s).sort((a,b)=>b.s-a.s).map(x=>x.e);
@@ -48,7 +91,7 @@ function addHistory(query){
 function renderNav(){
  const list=entries();
  $("navCount").textContent=list.length;
- $("stats").textContent=list.length+" 个词条 · "+uniq(list.flatMap(e=>e.groups.flat())).length+" 个联想词";
+ $("stats").textContent=list.length+" 个词条 · "+totalWords+" 个联想词";
  $("favoriteCount").textContent=favorites.length;
  $("history").replaceChildren();
  if(history.length===0)$("history").append(element("div","recent-empty","还没有检索记录"));
@@ -112,19 +155,24 @@ function renderSearch(query){
  } else if(matches.length){
    const top=matches.slice(0,5);
    const exclude = w => norm(w)!==q;
-   currentGroups=[0,1,2,3].map((i)=>uniq([...top.map(e=>e.name),...top.flatMap(e=>e.groups[i])]).filter(exclude).slice(0,28));
+   currentGroups=names.map((_,i)=>uniq([...(i<4?top.map(e=>e.name):[]),...top.flatMap(e=>e.groups[i])]).filter(exclude).slice(0,i<4?35:24));
    const heading=titleBlock(currentQuery,"关联检索", "从 "+matches.length+" 个相近词条延展；不是专门为该词条编写的解释。");
    const bar=element("div","actionbar");bar.append(button("small-action","复制全部",()=>copy(uniq(currentGroups.flat()).join("、"))));heading.append(bar);area.append(heading);
    const strip=element("div","matchstrip");top.forEach(e=>strip.append(button("match",e.name,()=>search(e.name,true))));area.append(strip);
  }else{
    area.append(titleBlock(currentQuery,"尚未收录","当前词库未找到可验证的近邻词条。"));
    const empty=element("div","empty");
-   empty.append(element("h3","","让词库多生一词"),element("div","","你可以手动添加此词的联想，也可以尝试更宽泛的词语，例如「诗人」「江南」「春天」。"),button("","创建「"+currentQuery+"」词条",()=>openCustom(currentQuery)));
+   empty.append(element("h3","","让词库多生一词"),element("div","","你可以投稿此词的联想，审核后将公开收录；也可以尝试更宽泛的词语，例如「诗人」「江南」「春天」。"),button("","投稿「"+currentQuery+"」词条",()=>openCustom(currentQuery)));
    area.append(empty);return;
  }
  if(GLOSSES[currentQuery] || (currentEntry && GLOSSES[currentEntry.name])) area.append(element("div","termgloss",GLOSSES[currentQuery] || GLOSSES[currentEntry.name]));
- const grid=element("div","grid");currentGroups.forEach((g,i)=>grid.append(groupCard(names[i],g)));area.append(grid);
- const all=entries(),related=all.map(e=>({e,score:uniq(currentGroups.flat()).filter(w=>known(e,norm(w))||e.groups.flat().includes(w)).length})).filter(x=>x.score&& (!currentEntry||x.e.name!==currentEntry.name)).sort((a,b)=>b.score-a.score).slice(0,10);
+ const grid=element("div","grid");currentGroups.forEach((g,i)=>{if(g.length)grid.append(groupCard(names[i],g))});area.append(grid);
+ const scores=new Map();for(const w of uniq(currentGroups.flat().map(norm)))for(const e of wordIndex.get(w)||[])if(!currentEntry||e.name!==currentEntry.name)scores.set(e,(scores.get(e)||0)+1);
+ const related=[...scores].map(([e,score])=>({e,score})).sort((a,b)=>b.score-a.score).slice(0,10);
+ if(currentGroups.slice(4).every(g=>!g.length)){
+   const ideas=uniq(related.slice(0,4).flatMap(x=>x.e.groups[4])).slice(0,16);
+   if(ideas.length){const section=element("div","related");section.append(element("h3","","从相邻主题延伸的意象"));const tags=element("div","tags");ideas.forEach(w=>tags.append(tag(w)));section.append(tags);area.append(section)}
+ }
  if(related.length){const section=element("div","related");section.append(element("h3","","联想的下一站"));const tags=element("div","tags");related.forEach(x=>tags.append(tag(x.e.name)));section.append(tags);area.append(section)}
  area.append(element("div","hint","词语按写作联想组织，可能包括隐喻与文学延展，不等同于严格的史实或同义词。"));
 }
@@ -152,7 +200,8 @@ function openCustom(name=""){
  $("customCategory").replaceChildren();
  categories.forEach(c=>{const opt=element("option","",c);opt.value=c;$("customCategory").append(opt)});
  if(existing)$("customCategory").value=existing.category;
- ["customPlace","customImage","customLore","customMood"].forEach((id,i)=>$(id).value=existing?existing.groups[i].join("、"):"");
+ ["customPlace","customImage","customLore","customMood","customCluster","customLeap"].forEach((id,i)=>$(id).value=existing?(existing.groups[i]||[]).join("、"):"");
+ $("customAlias").value="";$("customSource").value="";$("customPermission").checked=false;$("submitStatus").textContent=API?"投稿经审核后才加入公开词库。":"在线投稿服务暂未连接；请稍后再试。";
  $("customDialog").showModal();$("customName").focus();
 }
 $("searchform").addEventListener("submit",e=>{e.preventDefault();search($("search").value,true)});
@@ -169,12 +218,41 @@ $("copyNote").addEventListener("click",()=>copy([notes.join("、"),draft].filter
 $("clearNote").addEventListener("click",()=>{if((notes.length||draft)&&!confirm("清空当前灵感词与草稿？"))return;notes=[];draft="";$("noteText").value="";put("notes",notes);put("draft",draft);renderNotes()});
 $("customTop").addEventListener("click",()=>openCustom(""));
 $("cancelCustom").addEventListener("click",()=>$("customDialog").close());
-$("customForm").addEventListener("submit",e=>{
+$("customForm").addEventListener("submit",async e=>{
  e.preventDefault();const name=$("customName").value.trim();if(!name)return;
- const groups=["customPlace","customImage","customLore","customMood"].map(id=>uniq(split($(id).value)));
- if(!groups.flat().length){flash("至少填写一个联想词");return}
- if(entries().some(x=>norm(x.name)===norm(name)&&!x.custom)&&!confirm("同名内置词条已存在，是否使用你的自建词条覆盖它？"))return;
- custom=[{name,category:$("customCategory").value,aliases:[],groups},...custom.filter(e=>norm(e.name)!==norm(name))];put("custom",custom);$("customDialog").close();search(name,true);flash("词条已保存");
+ const groups=["customPlace","customImage","customLore","customMood","customCluster","customLeap"].map(id=>uniq(split($(id).value)));
+ if(groups.flat().length<3){$("submitStatus").textContent="至少填写三个联想词或意象。";return}
+ if(!API){$("submitStatus").textContent="服务器尚未连接，本次投稿未提交，请保留文字稍后重试。";return}
+ const b=$("submitCustom");b.disabled=true;$("submitStatus").textContent="正在提交审核……";
+ try{
+   const res=await fetch(API+"/api/submit",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,category:$("customCategory").value,aliases:split($("customAlias").value),groups,source:$("customSource").value,permission:$("customPermission").checked,honeypot:$("customTrap").value})});
+   const result=await res.json();if(!res.ok)throw Error(result.error||"服务器暂不可用");
+   $("customDialog").close();flash("投稿已进入审核队列，批准后公开收录");
+ }catch(err){$("submitStatus").textContent=err.message||"提交失败，请稍后重试"}finally{b.disabled=false}
 });
 document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();$("search").focus();$("search").select()}});
-renderNav();search("东北",false);renderNotes();
+async function loadApproved(){
+ if(!API)return;
+ try{
+   let next="",results=[];
+   for(let i=0;i<25;i++){
+     const res=await fetch(API+"/api/approved?after="+encodeURIComponent(next));
+     if(!res.ok)throw Error("fetch failed");
+     const v=await res.json();results.push(...(v.entries||[]));next=v.next;if(!next)break;
+   }
+   if(results.length){publicEntries=results;rebuildEntries();if(mode==="search")renderSearch(currentQuery);else renderCatalog(mode,category,catalogPage);renderNotes()}
+ }catch{} // bundled lexicon remains usable when community API is unavailable
+}
+function privacyUpdate(){
+ const opt=parse("analyticsOptOut",false);
+ $("privacyToggle").textContent=opt?"恢复匿名访问统计":"停用匿名访问统计";
+ return opt;
+}
+$("privacyToggle").addEventListener("click",()=>{const opt=parse("analyticsOptOut",false);put("analyticsOptOut",!opt);privacyUpdate();flash(!opt?"已停用匿名统计":"已恢复匿名统计，下次访问生效")});
+async function recordVisit(){
+ if(!API||privacyUpdate())return;
+ let newVisit=true;try{newVisit=!sessionStorage.getItem("cisheng.visit");sessionStorage.setItem("cisheng.visit","1")}catch{}
+ let referrer="";try{referrer=document.referrer?new URL(document.referrer).hostname:""}catch{}
+ try{await fetch(API+"/api/visit",{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({newVisit,referrer}),keepalive:true})}catch{}
+}
+rebuildEntries();renderNav();search(recommendHome(),false);renderNotes();privacyUpdate();loadApproved();recordVisit();
