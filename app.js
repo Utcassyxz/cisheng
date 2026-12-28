@@ -13,8 +13,14 @@ let favorites = parse("favorites",[]);
 let history = parse("history",[]);
 let notes = parse("notes",[]);
 let draft = parse("draft","");
-let mode="search", category="", currentQuery="东北", currentEntry=null, currentGroups=[], catalogPage=0;
+let mode="catalog", category="", currentQuery="", currentEntry=null, currentGroups=[], catalogPage=0;
 let debounce,toastTimer;
+// Locale-aware Chinese pinyin collation, including newly approved server entries.
+const pinyinCollator=new Intl.Collator("zh-Hans-CN-u-co-pinyin",{sensitivity:"base",numeric:true});
+// Correct the leading pronunciation of familiar polyphonic terms when the
+// underlying character collation would otherwise use a different reading.
+const pinyinSortAliases={"长安":"常安","长江":"常江","长夜":"常夜","长白山":"常白山","长空":"常空","长衫":"常衫","长春":"常春","长亭":"常亭","重逢":"崇逢","重生":"崇生","重庆":"崇庆","乐府":"岳府","薄暮":"博暮","行路难":"兴路难"};
+const compareNames=(a,b)=>pinyinCollator.compare(pinyinSortAliases[a.name]||a.name,pinyinSortAliases[b.name]||b.name)||((a.name>b.name)-(a.name<b.name));
 function rebuildEntries(){
  const map=new Map();
  const add=e=>{
@@ -58,7 +64,6 @@ function recommendHome(){
    chosen.push(e);used.add(e.category);b.dataset.query=e.name;b.textContent=e.name;
  }
  put("lastRecommendations",chosen.map(e=>e.name));
- return chosen[0]?.name||"东北";
 }
 function flatten(entry){return [entry.name,...entry.aliases,...entry.groups.flat()]}
 function known(e,q){return norm(e.name)===q||e.aliases.some(x=>norm(x)===q)}
@@ -179,9 +184,9 @@ function renderSearch(query){
 function renderCatalog(view, cat="", page=0){
  mode=view;category=cat;catalogPage=page;currentEntry=null;renderNav();
  const area=$("results");area.replaceChildren();
- const all=entries(),items=view==="favorites"?favorites.map(n=>all.find(e=>e.name===n)).filter(Boolean):view==="category"?all.filter(e=>e.category===cat||(cat==="人物"&&e.category==="哲人")||(cat==="典籍"&&e.category==="文化")):all;
+ const all=entries(),items=(view==="favorites"?favorites.map(n=>all.find(e=>e.name===n)).filter(Boolean):view==="category"?all.filter(e=>e.category===cat||(cat==="人物"&&e.category==="哲人")||(cat==="典籍"&&e.category==="文化")):[...all]).sort(compareNames);
  const label=view==="favorites"?"收藏词条":view==="category"?cat+" · 词库":"词库全览";
- area.append(titleBlock(label,"",items.length+" 个词条"));
+ area.append(titleBlock(label,"",items.length+" 个词条 · 按拼音排序"));
  if(!items.length){let empty=element("div","empty","尚未收藏。检索一个词条，点击「☆ 收藏」即可在这里找回。");area.append(empty);return}
  const grid=element("div","catalog");
  const pageSize=64, pageCount=Math.max(1,Math.ceil(items.length/pageSize));catalogPage=Math.max(0,Math.min(page,pageCount-1));
@@ -208,7 +213,7 @@ $("searchform").addEventListener("submit",e=>{e.preventDefault();search($("searc
 $("search").addEventListener("input",()=>{const q=$("search").value;$("clear-search").style.display=q?"block":"none";clearTimeout(debounce);debounce=setTimeout(()=>renderSearch(q),140)});
 $("clear-search").addEventListener("click",()=>{search("",false);$("search").focus()});
 document.querySelectorAll("[data-query]").forEach(b=>b.addEventListener("click",()=>search(b.dataset.query,true)));
-document.querySelectorAll(".navbtn[data-view]").forEach(b=>b.addEventListener("click",()=>b.dataset.view==="search"?search($("search").value||"东北",false):renderCatalog(b.dataset.view)));
+document.querySelectorAll(".navbtn[data-view]").forEach(b=>b.addEventListener("click",()=>b.dataset.view==="search"?search($("search").value,false):renderCatalog(b.dataset.view)));
 document.querySelectorAll("[data-category]").forEach(b=>b.addEventListener("click",()=>renderCatalog("category",b.dataset.category)));
 $("random").addEventListener("click",()=>{const a=entries().filter(e=>e.name!==currentQuery);search(a[Math.floor(Math.random()*a.length)].name,true)});
 $("clearHistory").addEventListener("click",()=>{history=[];put("history",history);renderNav();flash("已清空检索记录")});
@@ -255,4 +260,4 @@ async function recordVisit(){
  let referrer="";try{referrer=document.referrer?new URL(document.referrer).hostname:""}catch{}
  try{await fetch(API+"/api/visit",{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({newVisit,referrer}),keepalive:true})}catch{}
 }
-rebuildEntries();renderNav();search(recommendHome(),false);renderNotes();privacyUpdate();loadApproved();recordVisit();
+rebuildEntries();recommendHome();search("",false);renderNotes();privacyUpdate();loadApproved();recordVisit();
